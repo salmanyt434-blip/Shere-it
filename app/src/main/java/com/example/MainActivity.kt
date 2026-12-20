@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
                     composable<TransferCompleteRoute> {
                         TransferCompleteScreen(
                             snapshot = activeTransfer,
+                            isAdFree = prefs.isAdFree,
                             onDone = {
                                 viewModel.resetTransferAndSelection()
                                 navController.navigate(HomeRoute) {
@@ -257,6 +258,7 @@ class MainActivity : ComponentActivity() {
                     composable<HistoryRoute> {
                         HistoryScreen(
                             sessions = historySessions,
+                            isAdFree = prefs.isAdFree,
                             onSessionClick = { id -> navController.navigate(HistoryDetailRoute(id)) },
                             onDeleteSession = { id -> viewModel.deleteHistorySession(id) },
                             onClearAll = { viewModel.clearAllHistory() },

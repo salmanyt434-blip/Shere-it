@@ -59,6 +59,7 @@
     <string name="home_receive_subtitle">आस-पास दृश्यमान बनें</string>
     <string name="home_history_subtitle">हाल ही में भेजे और प्राप्त सत्र</string>
     <string name="ad_label_placeholder">विज्ञापन स्थान</string>
+    <string name="ad_badge_label">विज्ञापन</string>
 
     <!-- Send Flow -->
     <string name="send_select_title">फ़ाइलें चुनें</string>

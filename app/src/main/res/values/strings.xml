@@ -59,6 +59,7 @@
     <string name="home_receive_subtitle">Become visible nearby</string>
     <string name="home_history_subtitle">Recent sent &amp; received sessions</string>
     <string name="ad_label_placeholder">Ad space</string>
+    <string name="ad_badge_label">Ad</string>
 
     <!-- Send Flow -->
     <string name="send_select_title">Choose files</string>

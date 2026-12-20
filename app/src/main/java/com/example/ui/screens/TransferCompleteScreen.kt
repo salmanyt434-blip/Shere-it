@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
@@ -47,12 +49,14 @@ import com.example.R
 import com.example.transfer.model.ActiveTransferSnapshot
 import com.example.transfer.model.TransferDirection
 import com.example.ui.components.KeyValueChipRow
+import com.example.ui.components.NativeAdCard
 import com.example.ui.theme.LocalBeamDropColors
 import com.example.util.Formatters
 
 @Composable
 fun TransferCompleteScreen(
     snapshot: ActiveTransferSnapshot,
+    isAdFree: Boolean,
     onDone: () -> Unit
 ) {
     val extraColors = LocalBeamDropColors.current
@@ -119,7 +123,8 @@ fun TransferCompleteScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .padding(horizontal = 28.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
@@ -194,6 +199,14 @@ fun TransferCompleteScreen(
                             )
                         }
                     }
+                }
+
+                if (!isAdFree) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    NativeAdCard(
+                        isAdFree = false,
+                        showMedia = true
+                    )
                 }
             }
         }

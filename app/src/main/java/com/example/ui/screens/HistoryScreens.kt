@@ -51,6 +51,7 @@ import com.example.data.db.TransferItemEntity
 import com.example.data.db.TransferSessionEntity
 import com.example.ui.components.BeamTopBar
 import com.example.ui.components.KeyValueChipRow
+import com.example.ui.components.NativeAdCard
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.LocalBeamDropColors
 import com.example.util.Formatters
@@ -58,6 +59,7 @@ import com.example.util.Formatters
 @Composable
 fun HistoryScreen(
     sessions: List<TransferSessionEntity>,
+    isAdFree: Boolean,
     onSessionClick: (String) -> Unit,
     onDeleteSession: (String) -> Unit,
     onClearAll: () -> Unit,
@@ -127,6 +129,13 @@ fun HistoryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
+                    if (!isAdFree) {
+                        Spacer(modifier = Modifier.height(28.dp))
+                        NativeAdCard(
+                            isAdFree = false,
+                            showMedia = false
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
@@ -142,6 +151,16 @@ fun HistoryScreen(
                             onClick = { onSessionClick(session.sessionId) },
                             onDelete = { onDeleteSession(session.sessionId) }
                         )
+                    }
+                    if (!isAdFree) {
+                        item(key = "native_ad_history") {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            NativeAdCard(
+                                isAdFree = false,
+                                showMedia = false
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
                     }
                 }
             }
