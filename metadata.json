@@ -1,0 +1,6 @@
+{
+  "name": "BeamDrop",
+  "description": "Simple, fast, nearby Android-to-Android file sharing with real Nearby Connections discovery, streaming multi-file transfers, QR fallback, local history, and AdMob/Billing support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
