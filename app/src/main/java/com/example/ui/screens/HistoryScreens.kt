@@ -59,6 +59,7 @@ import com.example.util.Formatters
 @Composable
 fun HistoryScreen(
     sessions: List<TransferSessionEntity>,
+    isAdFree: Boolean,
     onSessionClick: (String) -> Unit,
     onDeleteSession: (String) -> Unit,
     onClearAll: () -> Unit,
@@ -128,8 +129,10 @@ fun HistoryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(28.dp))
-                    NativeAdCard(showMedia = false)
+                    if (!isAdFree) {
+                        Spacer(modifier = Modifier.height(28.dp))
+                        NativeAdCard(isAdFree = isAdFree, showMedia = false)
+                    }
                 }
             } else {
                 LazyColumn(
@@ -146,10 +149,12 @@ fun HistoryScreen(
                             onDelete = { onDeleteSession(session.sessionId) }
                         )
                     }
-                    item(key = "native_ad_history") {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        NativeAdCard(showMedia = false)
-                        Spacer(modifier = Modifier.height(8.dp))
+                    if (!isAdFree) {
+                        item(key = "native_ad_history") {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            NativeAdCard(isAdFree = isAdFree, showMedia = false)
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
                     }
                 }
             }

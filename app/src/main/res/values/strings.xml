@@ -169,10 +169,10 @@
 
     <!-- Remove Ads / Pro -->
     <string name="pro_title">Go Ad-Free</string>
-    <string name="pro_subtitle">One-time purchase. Removes the bottom banner forever on your Google Play account.</string>
+    <string name="pro_subtitle">One-time purchase. Removes all native ads forever on your Google Play account.</string>
     <string name="pro_active_title">Ad-Free Active</string>
-    <string name="pro_active_sub">Thank you for supporting BeamDrop. Banner ads are disabled.</string>
-    <string name="pro_benefit_1">Hides the bottom banner ad completely</string>
+    <string name="pro_active_sub">Thank you for supporting BeamDrop. Ads are disabled.</string>
+    <string name="pro_benefit_1">Hides all native ads across the app</string>
     <string name="pro_benefit_2">One-time payment, no subscription</string>
     <string name="pro_benefit_3">Restore anytime across your Android devices</string>
 

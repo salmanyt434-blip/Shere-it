@@ -169,10 +169,10 @@
 
     <!-- Remove Ads / Pro -->
     <string name="pro_title">विज्ञापन-मुक्त बनें</string>
-    <string name="pro_subtitle">एक बार की खरीदारी। आपके Google Play खाते पर नीचे का बैनर हमेशा के लिए हट जाएगा।</string>
+    <string name="pro_subtitle">एक बार की खरीदारी। आपके Google Play खाते पर सभी नेटिव विज्ञापन हमेशा के लिए हट जाएंगे।</string>
     <string name="pro_active_title">विज्ञापन-मुक्त सक्रिय</string>
-    <string name="pro_active_sub">BeamDrop का समर्थन करने के लिए धन्यवाद। बैनर विज्ञापन बंद हैं।</string>
-    <string name="pro_benefit_1">नीचे का बैनर विज्ञापन पूरी तरह छुपाता है</string>
+    <string name="pro_active_sub">BeamDrop का समर्थन करने के लिए धन्यवाद। विज्ञापन बंद हैं।</string>
+    <string name="pro_benefit_1">ऐप के सभी नेटिव विज्ञापन पूरी तरह छुपाता है</string>
     <string name="pro_benefit_2">एक बार का भुगतान, कोई सब्सक्रिप्शन नहीं</string>
     <string name="pro_benefit_3">अपने सभी Android डिवाइस पर कभी भी पुनर्स्थापित करें</string>
 

@@ -48,9 +48,12 @@ private const val TEST_NATIVE_AD_UNIT_ID = "ca-app-pub-3940256099942544/22476961
  */
 @Composable
 fun NativeAdCard(
+    isAdFree: Boolean,
     showMedia: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    if (isAdFree) return
+
     val context = LocalContext.current
     var nativeAd by remember { mutableStateOf<NativeAd?>(null) }
     val headlineColor = MaterialTheme.colorScheme.onSurface.toArgb()

@@ -1,11 +1,13 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BeamDropApplication
+import com.example.billing.BillingUiState
 import com.example.data.db.TransferItemEntity
 import com.example.data.db.TransferSessionEntity
 import com.example.data.preferences.DeviceVisibility
@@ -34,9 +36,12 @@ class BeamDropViewModel(application: Application) : AndroidViewModel(application
     private val historyRepo = app.transferRepository
     private val storageManager = app.storageManager
     private val transferManager = app.transferManager
+    private val billingManager = app.billingManager
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    val billingState: StateFlow<BillingUiState> = billingManager.uiState
 
     private val _preferencesLoaded = MutableStateFlow(false)
     val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
@@ -224,5 +229,14 @@ class BeamDropViewModel(application: Application) : AndroidViewModel(application
 
     fun clearAllHistory() {
         viewModelScope.launch { historyRepo.clearAllHistory() }
+    }
+
+    // --- Billing ---
+    fun purchaseRemoveAds(activity: Activity) {
+        billingManager.launchPurchase(activity)
+    }
+
+    fun restorePurchases() {
+        billingManager.restorePurchases(silent = false)
     }
 }

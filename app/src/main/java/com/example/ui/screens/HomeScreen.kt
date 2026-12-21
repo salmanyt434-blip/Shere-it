@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
@@ -42,6 +44,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,8 +65,8 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.preferences.UserPreferences
-import com.example.ui.components.AdBannerContainer
 import com.example.ui.components.BeamDropLogo
+import com.example.ui.components.NativeAdCard
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.LocalBeamDropColors
 import kotlinx.coroutines.launch
@@ -76,6 +79,7 @@ fun HomeScreen(
     onReceiveClick: () -> Unit,
     onHistoryClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onRemoveAdsClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -144,6 +148,20 @@ fun HomeScreen(
                         .padding(NavigationDrawerItemDefaults.ItemPadding)
                         .testTag("drawer_settings")
                 )
+                if (!preferences.isAdFree) {
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(R.string.nav_remove_ads)) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onRemoveAdsClick()
+                        },
+                        icon = { Icon(Icons.Rounded.Block, contentDescription = null) },
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .testTag("drawer_remove_ads")
+                    )
+                }
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.nav_about)) },
                     selected = false,
@@ -162,7 +180,29 @@ fun HomeScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                AdBannerContainer()
+                if (!preferences.isAdFree) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 560.dp)
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            NativeAdCard(
+                                isAdFree = preferences.isAdFree,
+                                showMedia = false
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.navigationBarsPadding())
+                }
             }
         ) { innerPadding ->
             Box(
@@ -203,6 +243,28 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.weight(1f)
                         )
+                        if (!preferences.isAdFree) {
+                            Surface(
+                                onClick = onRemoveAdsClick,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pro_chip_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chip_pro),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         IconButton(
                             onClick = onProfileClick,
                             modifier = Modifier.testTag("top_avatar_button")

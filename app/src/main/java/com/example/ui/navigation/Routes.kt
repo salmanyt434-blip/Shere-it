@@ -14,5 +14,6 @@ import kotlinx.serialization.Serializable
 @Serializable data object HistoryRoute
 @Serializable data class HistoryDetailRoute(val sessionId: String)
 @Serializable data object SettingsRoute
+@Serializable data object RemoveAdsRoute
 @Serializable data object QrDisplayRoute
 @Serializable data object QrScannerRoute

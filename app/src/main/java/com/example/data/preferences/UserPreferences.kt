@@ -28,7 +28,8 @@ data class UserPreferences(
     val receiveFolderUri: String? = null,
     val receiveFolderLabel: String = "Downloads/BeamDrop",
     val deviceVisibility: DeviceVisibility = DeviceVisibility.ONLY_WHILE_RECEIVING,
-    val notificationsEnabled: Boolean = true
+    val notificationsEnabled: Boolean = true,
+    val isAdFree: Boolean = false
 ) {
     companion object {
         fun defaultLocalDeviceName(): String {
@@ -52,6 +53,7 @@ class PreferencesRepository(private val context: Context) {
         val RECEIVE_FOLDER_LABEL = stringPreferencesKey("receive_folder_label")
         val DEVICE_VISIBILITY = stringPreferencesKey("device_visibility")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val IS_AD_FREE = booleanPreferencesKey("is_ad_free")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -70,7 +72,8 @@ class PreferencesRepository(private val context: Context) {
                     prefs[Keys.DEVICE_VISIBILITY] ?: DeviceVisibility.ONLY_WHILE_RECEIVING.name
                 )
             }.getOrDefault(DeviceVisibility.ONLY_WHILE_RECEIVING),
-            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            isAdFree = prefs[Keys.IS_AD_FREE] ?: false
         )
     }
 
@@ -105,5 +108,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    /** Updated ONLY from verified Google Play Billing state. */
+    suspend fun setAdFreeVerified(isAdFree: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.IS_AD_FREE] = isAdFree }
     }
 }

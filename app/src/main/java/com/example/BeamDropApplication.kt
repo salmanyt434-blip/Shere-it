@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.billing.BillingManager
 import com.example.data.db.AppDatabase
 import com.example.data.db.TransferRepository
 import com.example.data.preferences.PreferencesRepository
@@ -18,6 +19,8 @@ class BeamDropApplication : Application() {
         private set
     lateinit var transferManager: TransferManager
         private set
+    lateinit var billingManager: BillingManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -25,12 +28,18 @@ class BeamDropApplication : Application() {
         transferRepository = TransferRepository(AppDatabase.getInstance(this).transferDao())
         storageManager = StorageManager(this)
         transferManager = TransferManager(this, preferencesRepository, transferRepository)
+        billingManager = BillingManager(this, preferencesRepository)
 
         TransferNotificationHelper.ensureChannel(this)
 
         // Initialize Google Mobile Ads SDK off critical path safely
         runCatching {
             MobileAds.initialize(this) {}
+        }
+
+        // Start Google Play Billing connection to verify Remove Ads entitlement
+        runCatching {
+            billingManager.startConnection()
         }
     }
 }
