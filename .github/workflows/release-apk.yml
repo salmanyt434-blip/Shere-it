@@ -1,10 +1,13 @@
-name: Generate Release APK
+name: Generate Release APK & AAB
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -23,13 +26,88 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Release APK
+      - name: Prepare signing keystore
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Release signing secrets detected. Decoding my-upload-key.jks..."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > my-upload-key.jks
+
+            if ! test -s my-upload-key.jks; then
+              echo "::error::Decoded my-upload-key.jks is empty. Check KEYSTORE_BASE64 secret."
+              exit 1
+            fi
+
+            if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+              echo "::error::Keystore password is invalid or alias 'upload' was not found in my-upload-key.jks."
+              exit 1
+            fi
+
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Release secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are missing. Building installable debug APK instead."
+            if [ ! -f debug.keystore ]; then
+              if [ -f debug.keystore.base64 ]; then
+                tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > debug.keystore
+              else
+                keytool -genkeypair -v \
+                  -keystore debug.keystore \
+                  -storepass android \
+                  -alias androiddebugkey \
+                  -keypass android \
+                  -keyalg RSA \
+                  -keysize 2048 \
+                  -validity 10000 \
+                  -dname "CN=Android Debug,O=Android,C=US"
+              fi
+            fi
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Signed Release APK & AAB
+        if: steps.signing.outputs.mode == 'release'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
+
+      - name: Build Installable Debug APK (fallback when release secrets are not set)
+        if: steps.signing.outputs.mode == 'debug'
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Remove temporary release keystore
+        if: always()
+        run: rm -f my-upload-key.jks
 
       - name: Upload Release APK
+        if: steps.signing.outputs.mode == 'release'
         uses: actions/upload-artifact@v4
         with:
-          name: Release-APK
+          name: BeamDrop-Release-APK
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload Release AAB
+        if: steps.signing.outputs.mode == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BeamDrop-Release-AAB
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+
+      - name: Upload Debug APK
+        if: steps.signing.outputs.mode == 'debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BeamDrop-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
