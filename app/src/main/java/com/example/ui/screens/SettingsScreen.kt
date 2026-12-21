@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
@@ -71,7 +70,6 @@ fun SettingsScreen(
     onNotificationsToggle: (Boolean) -> Unit,
     onReceiveFolderPicked: (Uri?, String) -> Unit,
     onClearHistory: () -> Unit,
-    onRemoveAdsClick: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -266,18 +264,6 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("toggle_notifications")
                         )
                     }
-                }
-
-                // Premium
-                SettingsSection(title = stringResource(R.string.settings_section_premium)) {
-                    SettingsActionRow(
-                        icon = Icons.Rounded.Block,
-                        title = if (preferences.isAdFree) stringResource(R.string.pro_active_title)
-                        else stringResource(R.string.nav_remove_ads),
-                        subtitle = if (preferences.isAdFree) stringResource(R.string.pro_active_sub)
-                        else stringResource(R.string.settings_remove_ads_sub),
-                        onClick = onRemoveAdsClick
-                    )
                 }
 
                 // About

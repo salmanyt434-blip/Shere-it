@@ -23,7 +23,6 @@ import com.example.ui.navigation.ProfileSetupRoute
 import com.example.ui.navigation.QrDisplayRoute
 import com.example.ui.navigation.QrScannerRoute
 import com.example.ui.navigation.ReceiveRoute
-import com.example.ui.navigation.RemoveAdsRoute
 import com.example.ui.navigation.SendReviewRoute
 import com.example.ui.navigation.SendSelectRoute
 import com.example.ui.navigation.SettingsRoute
@@ -38,7 +37,6 @@ import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.QrDisplayScreen
 import com.example.ui.screens.QrScannerScreen
 import com.example.ui.screens.ReceiveScreen
-import com.example.ui.screens.RemoveAdsScreen
 import com.example.ui.screens.SendReviewScreen
 import com.example.ui.screens.SendSelectScreen
 import com.example.ui.screens.SettingsScreen
@@ -69,7 +67,6 @@ class MainActivity : ComponentActivity() {
             val currentQrBitmap by viewModel.currentQrBitmap.collectAsStateWithLifecycle()
             val qrScanStatus by viewModel.qrScanStatus.collectAsStateWithLifecycle()
             val historySessions by viewModel.historySessions.collectAsStateWithLifecycle()
-            val billingState by viewModel.billingState.collectAsStateWithLifecycle()
 
             BeamDropTheme(themeMode = prefs.themeMode) {
                 val navController = rememberNavController()
@@ -141,8 +138,7 @@ class MainActivity : ComponentActivity() {
                             onReceiveClick = { navController.navigate(ReceiveRoute) },
                             onHistoryClick = { navController.navigate(HistoryRoute) },
                             onSettingsClick = { navController.navigate(SettingsRoute) },
-                            onProfileClick = { navController.navigate(ProfileSetupRoute(isEditing = true)) },
-                            onRemoveAdsClick = { navController.navigate(RemoveAdsRoute) }
+                            onProfileClick = { navController.navigate(ProfileSetupRoute(isEditing = true)) }
                         )
                     }
 
@@ -245,7 +241,6 @@ class MainActivity : ComponentActivity() {
                     composable<TransferCompleteRoute> {
                         TransferCompleteScreen(
                             snapshot = activeTransfer,
-                            isAdFree = prefs.isAdFree,
                             onDone = {
                                 viewModel.resetTransferAndSelection()
                                 navController.navigate(HomeRoute) {
@@ -258,7 +253,6 @@ class MainActivity : ComponentActivity() {
                     composable<HistoryRoute> {
                         HistoryScreen(
                             sessions = historySessions,
-                            isAdFree = prefs.isAdFree,
                             onSessionClick = { id -> navController.navigate(HistoryDetailRoute(id)) },
                             onDeleteSession = { id -> viewModel.deleteHistorySession(id) },
                             onClearAll = { viewModel.clearAllHistory() },
@@ -289,17 +283,6 @@ class MainActivity : ComponentActivity() {
                             onNotificationsToggle = { viewModel.setNotificationsEnabled(it) },
                             onReceiveFolderPicked = { uri, label -> viewModel.setReceiveFolder(uri, label) },
                             onClearHistory = { viewModel.clearAllHistory() },
-                            onRemoveAdsClick = { navController.navigate(RemoveAdsRoute) },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    composable<RemoveAdsRoute> {
-                        RemoveAdsScreen(
-                            isAdFreeVerified = prefs.isAdFree,
-                            billingState = billingState,
-                            onPurchaseClick = { act -> viewModel.purchaseRemoveAds(act) },
-                            onRestoreClick = { viewModel.restorePurchases() },
                             onBack = { navController.popBackStack() }
                         )
                     }

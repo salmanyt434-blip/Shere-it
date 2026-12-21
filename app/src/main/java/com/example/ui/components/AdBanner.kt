@@ -33,13 +33,8 @@ private const val TEST_BANNER_AD_UNIT_ID = "ca-app-pub-3940256099942544/92145897
 
 @Composable
 fun AdBannerContainer(
-    isAdFree: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (isAdFree) {
-        Box(modifier = modifier.navigationBarsPadding())
-        return
-    }
     val colors = LocalBeamDropColors.current
     val context = LocalContext.current
 

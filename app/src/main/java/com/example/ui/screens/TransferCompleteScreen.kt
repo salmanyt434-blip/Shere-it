@@ -56,7 +56,6 @@ import com.example.util.Formatters
 @Composable
 fun TransferCompleteScreen(
     snapshot: ActiveTransferSnapshot,
-    isAdFree: Boolean,
     onDone: () -> Unit
 ) {
     val extraColors = LocalBeamDropColors.current
@@ -201,13 +200,10 @@ fun TransferCompleteScreen(
                     }
                 }
 
-                if (!isAdFree) {
-                    Spacer(modifier = Modifier.height(20.dp))
-                    NativeAdCard(
-                        isAdFree = false,
-                        showMedia = true
-                    )
-                }
+                Spacer(modifier = Modifier.height(20.dp))
+                NativeAdCard(
+                    showMedia = true
+                )
             }
         }
     }

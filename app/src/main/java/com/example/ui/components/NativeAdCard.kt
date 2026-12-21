@@ -44,17 +44,13 @@ private const val TEST_NATIVE_AD_UNIT_ID = "ca-app-pub-3940256099942544/22476961
  *
  * - Clearly displays the mandatory "Ad" badge and Google AdChoicesView.
  * - Registers all real asset views on NativeAdView.
- * - Completely hidden for verified ad-free users.
  * - Releases the loaded NativeAd on dispose to avoid memory leaks.
  */
 @Composable
 fun NativeAdCard(
-    isAdFree: Boolean,
     showMedia: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    if (isAdFree) return
-
     val context = LocalContext.current
     var nativeAd by remember { mutableStateOf<NativeAd?>(null) }
     val headlineColor = MaterialTheme.colorScheme.onSurface.toArgb()

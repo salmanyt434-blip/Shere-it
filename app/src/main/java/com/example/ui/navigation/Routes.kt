@@ -16,4 +16,3 @@ import kotlinx.serialization.Serializable
 @Serializable data object SettingsRoute
 @Serializable data object QrDisplayRoute
 @Serializable data object QrScannerRoute
-@Serializable data object RemoveAdsRoute

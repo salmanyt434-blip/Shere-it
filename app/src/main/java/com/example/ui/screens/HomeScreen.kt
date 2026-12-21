@@ -24,12 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -78,8 +76,7 @@ fun HomeScreen(
     onReceiveClick: () -> Unit,
     onHistoryClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    onProfileClick: () -> Unit,
-    onRemoveAdsClick: () -> Unit
+    onProfileClick: () -> Unit
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -147,20 +144,6 @@ fun HomeScreen(
                         .padding(NavigationDrawerItemDefaults.ItemPadding)
                         .testTag("drawer_settings")
                 )
-                if (!preferences.isAdFree) {
-                    NavigationDrawerItem(
-                        label = { Text(stringResource(R.string.nav_remove_ads)) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onRemoveAdsClick()
-                        },
-                        icon = { Icon(Icons.Rounded.Block, contentDescription = null) },
-                        modifier = Modifier
-                            .padding(NavigationDrawerItemDefaults.ItemPadding)
-                            .testTag("drawer_remove_ads")
-                    )
-                }
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.nav_about)) },
                     selected = false,
@@ -179,7 +162,7 @@ fun HomeScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                AdBannerContainer(isAdFree = preferences.isAdFree)
+                AdBannerContainer()
             }
         ) { innerPadding ->
             Box(
@@ -220,34 +203,6 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.weight(1f)
                         )
-                        if (!preferences.isAdFree) {
-                            Surface(
-                                onClick = onRemoveAdsClick,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .testTag("top_remove_ads_chip")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WorkspacePremium,
-                                        contentDescription = stringResource(R.string.nav_remove_ads),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.chip_pro),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
                         IconButton(
                             onClick = onProfileClick,
                             modifier = Modifier.testTag("top_avatar_button")

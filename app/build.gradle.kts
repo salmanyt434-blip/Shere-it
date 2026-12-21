@@ -126,7 +126,7 @@ dependencies {
   // implementation(libs.retrofit)
   implementation(libs.play.services.nearby)
   implementation(libs.play.services.ads)
-  implementation(libs.billing.ktx)
+  // implementation(libs.billing.ktx)
   implementation(libs.zxing.core)
   implementation(libs.guava)
   testImplementation(libs.androidx.compose.ui.test.junit4)

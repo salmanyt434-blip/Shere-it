@@ -1,13 +1,11 @@
 package com.example.ui
 
-import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BeamDropApplication
-import com.example.billing.BillingUiState
 import com.example.data.db.TransferItemEntity
 import com.example.data.db.TransferSessionEntity
 import com.example.data.preferences.DeviceVisibility
@@ -36,7 +34,6 @@ class BeamDropViewModel(application: Application) : AndroidViewModel(application
     private val historyRepo = app.transferRepository
     private val storageManager = app.storageManager
     private val transferManager = app.transferManager
-    private val billingManager = app.billingManager
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
@@ -54,7 +51,6 @@ class BeamDropViewModel(application: Application) : AndroidViewModel(application
     val incomingRequest: StateFlow<IncomingConnectionRequest?> = transferManager.incomingRequest
     val activeTransfer: StateFlow<ActiveTransferSnapshot> = transferManager.activeTransfer
     val expectedQrPairing: StateFlow<QrPairingSession?> = transferManager.expectedQrPairing
-    val billingState: StateFlow<BillingUiState> = billingManager.uiState
 
     private val _selectedFiles = MutableStateFlow<List<SelectedFile>>(emptyList())
     val selectedFiles: StateFlow<List<SelectedFile>> = _selectedFiles.asStateFlow()
@@ -228,14 +224,5 @@ class BeamDropViewModel(application: Application) : AndroidViewModel(application
 
     fun clearAllHistory() {
         viewModelScope.launch { historyRepo.clearAllHistory() }
-    }
-
-    // --- Billing ---
-    fun purchaseRemoveAds(activity: Activity) {
-        billingManager.launchPurchase(activity)
-    }
-
-    fun restorePurchases() {
-        billingManager.restorePurchases(silent = false)
     }
 }
