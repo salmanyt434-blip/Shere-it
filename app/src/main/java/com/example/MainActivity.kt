@@ -78,8 +78,10 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(activeTransfer.state) {
                     when (activeTransfer.state) {
                         TransferState.COMPLETED -> {
-                            navController.navigate(TransferCompleteRoute) {
-                                popUpTo(TransferProgressRoute) { inclusive = true }
+                            if (navController.currentDestination?.route?.contains("TransferCompleteRoute") == false) {
+                                navController.navigate(TransferCompleteRoute) {
+                                    popUpTo(TransferProgressRoute) { inclusive = true }
+                                }
                             }
                         }
                         TransferState.CONNECTING,

@@ -69,7 +69,9 @@ class LocalNetworkTransportProvider(
         stopDiscovery()
     }
 
-    override fun sendBytes(endpointId: String, bytes: ByteArray) = Unit
+    override fun sendBytes(endpointId: String, bytes: ByteArray, onSent: ((Boolean) -> Unit)?) {
+        onSent?.invoke(false)
+    }
     override fun sendFile(
         endpointId: String,
         pfd: ParcelFileDescriptor,

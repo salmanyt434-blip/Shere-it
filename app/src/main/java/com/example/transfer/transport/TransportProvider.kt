@@ -1,8 +1,20 @@
 package com.example.transfer.transport
 
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.example.transfer.model.DiscoveredDevice
 import com.example.transfer.model.IncomingConnectionRequest
+import java.io.File
+
+/**
+ * Represents a received file payload from Nearby Connections without forcing
+ * an extra staging copy or relying solely on deprecated asJavaFile().
+ */
+data class ReceivedFileSource(
+    val uri: Uri? = null,
+    val pfd: ParcelFileDescriptor? = null,
+    val file: File? = null
+)
 
 interface TransportCallbacks {
     fun onDeviceFound(device: DiscoveredDevice)
@@ -12,7 +24,7 @@ interface TransportCallbacks {
     fun onConnectionRejected(endpointId: String, reason: String)
     fun onDisconnected(endpointId: String)
     fun onBytesReceived(endpointId: String, bytes: ByteArray)
-    fun onFilePayloadReceived(endpointId: String, payloadId: Long, tempFile: java.io.File)
+    fun onFilePayloadReceived(endpointId: String, payloadId: Long, source: ReceivedFileSource)
     fun onPayloadTransferProgress(
         endpointId: String,
         payloadId: Long,
@@ -67,7 +79,7 @@ interface TransportProvider {
     fun disconnect(endpointId: String)
     fun stopAll()
 
-    fun sendBytes(endpointId: String, bytes: ByteArray)
+    fun sendBytes(endpointId: String, bytes: ByteArray, onSent: ((Boolean) -> Unit)? = null)
     fun sendFile(
         endpointId: String,
         pfd: ParcelFileDescriptor,

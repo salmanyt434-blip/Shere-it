@@ -1,6 +1,9 @@
 package com.example.transfer
 
 import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import com.example.data.db.TransferItemEntity
 import com.example.data.db.TransferRepository
@@ -21,11 +24,13 @@ import com.example.transfer.storage.IntegrityManager
 import com.example.transfer.storage.StorageManager
 import com.example.transfer.transport.NearbyTransportProvider
 import com.example.transfer.transport.PayloadTransferState
+import com.example.transfer.transport.ReceivedFileSource
 import com.example.transfer.transport.TransportCallbacks
 import com.example.transfer.transport.TransportProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,15 +39,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Orchestrates real device discovery, authenticated connections, queued streaming multi-file transfers,
- * foreground-service progress notifications, integrity checks, and Room history recording.
- *
- * UI never touches sockets, Nearby callbacks, or file streams directly.
+ * Orchestrates real device discovery, authenticated connections, high-speed pipelined multi-file
+ * transfers, Wi-Fi/CPU wake locks during active transfers, foreground-service progress notifications,
+ * single-pass integrity checks, and Room history recording.
  */
 class TransferManager(
     context: Context,
@@ -80,11 +83,15 @@ class TransferManager(
     private var outgoingQueue: List<SelectedFile> = emptyList()
     private val payloadToFileId = ConcurrentHashMap<Long, String>()
     private val fileIdToPayload = ConcurrentHashMap<String, Long>()
-    private val receivedTempFiles = ConcurrentHashMap<Long, File>()
+    private val receivedSources = ConcurrentHashMap<Long, ReceivedFileSource>()
+    private val completedIncomingPayloads = ConcurrentHashMap.newKeySet<Long>()
+    private val finalizingIncomingPayloads = ConcurrentHashMap.newKeySet<Long>()
     private val manifestMap = ConcurrentHashMap<String, ManifestFileEntry>()
     private val payloadProgressBytes = ConcurrentHashMap<Long, Long>()
+    private val dispatchedFileIds = ConcurrentHashMap.newKeySet<String>()
 
     // Real speed calculation tracking
+    private var transferStartedRealMs: Long = 0L
     private var lastSpeedSampleTimeMs: Long = 0L
     private var lastSpeedSampleBytes: Long = 0L
     private var smoothedSpeedBytesPerSec: Long = 0L
@@ -92,6 +99,11 @@ class TransferManager(
     private var pendingOutgoingIndex: Int = 0
     private var isSendingManifestActive: Boolean = false
     private var sessionRecorded: Boolean = false
+    private var disconnectScheduled: Boolean = false
+
+    // Keep Wi-Fi radio and CPU at full throughput during active transfers
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     init {
         TransferForegroundService.onCancelCallback = {
@@ -167,12 +179,7 @@ class TransferManager(
     fun connectAndSend(device: DiscoveredDevice, files: List<SelectedFile>) {
         if (files.isEmpty()) return
         outgoingQueue = files
-        sessionRecorded = false
-        resetSpeedTracking()
-        payloadToFileId.clear()
-        fileIdToPayload.clear()
-        payloadProgressBytes.clear()
-        manifestMap.clear()
+        resetSessionTracking()
 
         val totalBytes = files.sumOf { it.sizeBytes.coerceAtLeast(0L) }
         val sessionId = UUID.randomUUID().toString()
@@ -197,6 +204,7 @@ class TransferManager(
             totalBytes = totalBytes,
             startedAtMs = System.currentTimeMillis()
         )
+        acquirePerformanceLocks()
 
         scope.launch {
             val prefs = preferencesRepository.preferencesFlow.first()
@@ -212,6 +220,7 @@ class TransferManager(
                 callbacks = this@TransferManager
             ) { result ->
                 result.onFailure { err ->
+                    releasePerformanceLocks()
                     _activeTransfer.update {
                         it.copy(
                             state = TransferState.FAILED,
@@ -226,13 +235,7 @@ class TransferManager(
     fun acceptIncomingTransfer() {
         val req = _incomingRequest.value ?: return
         _incomingRequest.value = null
-        sessionRecorded = false
-        resetSpeedTracking()
-        payloadToFileId.clear()
-        fileIdToPayload.clear()
-        receivedTempFiles.clear()
-        manifestMap.clear()
-        payloadProgressBytes.clear()
+        resetSessionTracking()
 
         _activeTransfer.value = ActiveTransferSnapshot(
             sessionId = UUID.randomUUID().toString(),
@@ -245,6 +248,7 @@ class TransferManager(
             totalBytes = req.declaredTotalBytes,
             startedAtMs = System.currentTimeMillis()
         )
+        acquirePerformanceLocks()
         transport.acceptConnection(req.endpointId, this)
     }
 
@@ -257,7 +261,7 @@ class TransferManager(
     fun cancelActiveTransfer() {
         val snap = _activeTransfer.value
         val endpoint = snap.peerEndpointId
-        if (endpoint != null) {
+        if (endpoint != null && snap.state != TransferState.COMPLETED) {
             runCatching {
                 val msg = TransferControlMessage(type = "CANCEL_SESSION")
                 transport.sendBytes(endpoint, json.encodeToString(msg).encodeToByteArray())
@@ -266,6 +270,7 @@ class TransferManager(
             transport.disconnect(endpoint)
         }
         isSendingManifestActive = false
+        releasePerformanceLocks()
         TransferForegroundService.stop(appContext)
         _incomingRequest.value = null
         _activeTransfer.update {
@@ -288,6 +293,7 @@ class TransferManager(
         }.map { it.fileId }.toSet()
         if (failedIds.isEmpty()) return
 
+        dispatchedFileIds.removeAll(failedIds)
         _activeTransfer.update { current ->
             current.copy(
                 state = TransferState.RETRYING,
@@ -300,10 +306,12 @@ class TransferManager(
             )
         }
         pendingOutgoingIndex = 0
+        acquirePerformanceLocks()
         sendNextFileInQueue()
     }
 
     fun resetTransferState() {
+        releasePerformanceLocks()
         TransferForegroundService.stop(appContext)
         _activeTransfer.value = ActiveTransferSnapshot()
         _incomingRequest.value = null
@@ -312,6 +320,7 @@ class TransferManager(
     }
 
     fun releaseAll() {
+        releasePerformanceLocks()
         TransferForegroundService.stop(appContext)
         transport.stopAll()
         _isDiscovering.value = false
@@ -327,8 +336,6 @@ class TransferManager(
             val filtered = list.filterNot { it.endpointId == device.endpointId }
             filtered + device
         }
-        // If user scanned a valid QR code and this discovered device matches the short-lived pairing code,
-        // promote it to the top of the list (user still confirms connection clearly).
         val qr = _expectedQrPairing.value
         if (qr != null && !qr.isExpired() && device.pairingCode == qr.pairingCode) {
             _discoveredDevices.update { list ->
@@ -348,8 +355,6 @@ class TransferManager(
         initiatedBySelf: Boolean
     ) {
         if (initiatedBySelf) {
-            // Sender side: automatically open transport channel once user tapped the peer;
-            // receiver still MUST manually tap Accept/Decline before any file transfers.
             _activeTransfer.update {
                 it.copy(
                     state = TransferState.WAITING_FOR_ACCEPT,
@@ -387,6 +392,7 @@ class TransferManager(
     }
 
     override fun onConnectionRejected(endpointId: String, reason: String) {
+        releasePerformanceLocks()
         TransferForegroundService.stop(appContext)
         _activeTransfer.update {
             it.copy(
@@ -402,6 +408,17 @@ class TransferManager(
         val snap = _activeTransfer.value
         if (snap.peerEndpointId != endpointId) return
         if (snap.state == TransferState.COMPLETED || snap.state == TransferState.CANCELLED) return
+
+        // If every file is already completed (or currently finishing final write), never show a false error!
+        val allCompleted = snap.items.isNotEmpty() && snap.completedCount == snap.items.size
+        if (allCompleted || finalizingIncomingPayloads.isNotEmpty()) {
+            if (allCompleted) {
+                finalizeSessionCompleted(disconnectPeer = false)
+            }
+            return
+        }
+
+        releasePerformanceLocks()
         TransferForegroundService.stop(appContext)
         isSendingManifestActive = false
         _activeTransfer.update {
@@ -420,10 +437,11 @@ class TransferManager(
         val msg = runCatching { json.decodeFromString<TransferControlMessage>(text) }.getOrNull() ?: return
         when (msg.type) {
             "MANIFEST" -> handleManifestReceived(msg)
-            "FILE_BIND" -> handleFileBindReceived(msg)
+            "FILE_BIND" -> handleFileBindReceived(endpointId, msg)
             "FILE_ACK" -> handleFileAckReceived(msg)
             "CANCEL_SESSION" -> {
                 isSendingManifestActive = false
+                releasePerformanceLocks()
                 TransferForegroundService.stop(appContext)
                 _activeTransfer.update {
                     it.copy(
@@ -436,14 +454,18 @@ class TransferManager(
                 cleanupTempFiles()
             }
             "SESSION_DONE" -> {
-                finalizeSessionCompleted()
+                // Only complete immediately if no incoming files are still being written to disk
+                if (finalizingIncomingPayloads.isEmpty()) {
+                    finalizeSessionCompleted(disconnectPeer = false)
+                }
             }
         }
     }
 
-    override fun onFilePayloadReceived(endpointId: String, payloadId: Long, tempFile: File) {
-        receivedTempFiles[payloadId] = tempFile
-        // If FILE_BIND already arrived before file payload, finalize once status hits SUCCESS.
+    override fun onFilePayloadReceived(endpointId: String, payloadId: Long, source: ReceivedFileSource) {
+        receivedSources[payloadId] = source
+        // Handle out-of-order arrival where SUCCESS or FILE_BIND fired first
+        tryFinalizeIncomingPayload(endpointId, payloadId)
     }
 
     override fun onPayloadTransferProgress(
@@ -453,33 +475,52 @@ class TransferManager(
         totalBytes: Long,
         state: PayloadTransferState
     ) {
-        val fileId = payloadToFileId[payloadId] ?: return
-        payloadProgressBytes[payloadId] = bytesTransferred.coerceAtLeast(0L)
-        val snap = _activeTransfer.value
+        val snapBefore = _activeTransfer.value
+        if (snapBefore.state == TransferState.COMPLETED || snapBefore.state == TransferState.CANCELLED) {
+            return
+        }
+
+        val safeBytes = bytesTransferred.coerceAtLeast(0L)
+        if (safeBytes > 0L && transferStartedRealMs == 0L) {
+            transferStartedRealMs = System.currentTimeMillis()
+            lastSpeedSampleTimeMs = SystemClock.elapsedRealtime()
+            lastSpeedSampleBytes = 0L
+        }
+
+        val fileId = payloadToFileId[payloadId]
+        payloadProgressBytes[payloadId] = safeBytes
+
         val sumTransferred = payloadProgressBytes.values.sum()
         val speed = updateSpeedSample(sumTransferred)
 
-        val updatedItems = snap.items.map { item ->
-            if (item.fileId == fileId) {
-                val itemState = when (state) {
-                    PayloadTransferState.IN_PROGRESS -> TransferState.TRANSFERRING
-                    PayloadTransferState.SUCCESS ->
-                        if (snap.direction == TransferDirection.SENT) TransferState.TRANSFERRING // wait for ACK
-                        else TransferState.TRANSFERRING // finalizing
-                    PayloadTransferState.FAILURE -> TransferState.FAILED
-                    PayloadTransferState.CANCELLED -> TransferState.CANCELLED
-                }
-                item.copy(
-                    bytesTransferred = bytesTransferred.coerceAtLeast(0L),
-                    status = if (item.status == TransferState.COMPLETED) item.status else itemState
-                )
-            } else item
-        }
+        val currentItemSize = fileId?.let { id ->
+            snapBefore.items.firstOrNull { it.fileId == id }?.sizeBytes
+        } ?: totalBytes
 
-        val currentItem = updatedItems.firstOrNull { it.fileId == fileId }
+        val updatedItems = if (fileId != null) {
+            snapBefore.items.map { item ->
+                if (item.fileId == fileId) {
+                    val itemState = when (state) {
+                        PayloadTransferState.IN_PROGRESS -> TransferState.TRANSFERRING
+                        PayloadTransferState.SUCCESS -> TransferState.TRANSFERRING // waits for ACK / disk save
+                        PayloadTransferState.FAILURE -> TransferState.FAILED
+                        PayloadTransferState.CANCELLED -> TransferState.CANCELLED
+                    }
+                    val displayBytes = if (item.sizeBytes > 0L) {
+                        safeBytes.coerceAtMost(item.sizeBytes)
+                    } else safeBytes
+                    item.copy(
+                        bytesTransferred = maxOf(item.bytesTransferred, displayBytes),
+                        status = if (item.status == TransferState.COMPLETED) item.status else itemState
+                    )
+                } else item
+            }
+        } else snapBefore.items
+
+        val currentItem = if (fileId != null) updatedItems.firstOrNull { it.fileId == fileId } else null
         val overallState = when {
             state == PayloadTransferState.CANCELLED -> TransferState.CANCELLED
-            snap.state == TransferState.CANCELLED -> TransferState.CANCELLED
+            snapBefore.state == TransferState.CANCELLED -> TransferState.CANCELLED
             else -> TransferState.TRANSFERRING
         }
 
@@ -488,9 +529,9 @@ class TransferManager(
                 state = overallState,
                 items = updatedItems,
                 currentFileName = currentItem?.fileName ?: it.currentFileName,
-                currentFileBytes = bytesTransferred.coerceAtLeast(0L),
-                currentFileTotalBytes = currentItem?.sizeBytes ?: totalBytes,
-                totalBytesTransferred = sumTransferred.coerceAtLeast(it.totalBytesTransferred),
+                currentFileBytes = if (currentItemSize > 0L) safeBytes.coerceAtMost(currentItemSize) else safeBytes,
+                currentFileTotalBytes = currentItemSize,
+                totalBytesTransferred = maxOf(it.totalBytesTransferred, sumTransferred),
                 speedBytesPerSec = speed
             )
         }
@@ -498,13 +539,20 @@ class TransferManager(
         maybeUpdateForegroundNotification()
 
         if (state == PayloadTransferState.SUCCESS) {
-            if (snap.direction == TransferDirection.RECEIVED) {
-                finalizeIncomingPayload(endpointId, payloadId, fileId)
+            if (snapBefore.direction == TransferDirection.RECEIVED) {
+                completedIncomingPayloads.add(payloadId)
+                tryFinalizeIncomingPayload(endpointId, payloadId)
+            } else {
+                // Sender pipelining: dispatch the next file immediately while receiver finishes disk write/ACK
+                sendNextFileInQueue()
             }
         } else if (state == PayloadTransferState.FAILURE) {
-            if (snap.direction == TransferDirection.SENT) {
-                pendingOutgoingIndex++
+            if (snapBefore.direction == TransferDirection.SENT) {
+                if (fileId != null) {
+                    markItemStatus(fileId, TransferState.FAILED, error = "File transfer interrupted.")
+                }
                 sendNextFileInQueue()
+                checkSenderSessionComplete(endpointId)
             }
         }
     }
@@ -519,8 +567,8 @@ class TransferManager(
         scope.launch {
             isSendingManifestActive = true
             val snap = _activeTransfer.value
+            // Hash only smaller files (<= 25 MB) before starting so large videos/APKs begin instantaneously
             val entries = outgoingQueue.map { file ->
-                // Stream SHA-256 for files <= 250 MB so huge 1-5 GB+ transfers don't stall before starting
                 val sha = if (file.sizeBytes in 0L..IntegrityManager.MAX_SYNC_HASH_BYTES) {
                     IntegrityManager.computeSha256(appContext, file.uri)
                 } else null
@@ -538,12 +586,17 @@ class TransferManager(
                 files = entries
             )
             transport.sendBytes(endpointId, json.encodeToString(manifestMsg).encodeToByteArray())
-            _activeTransfer.update { it.copy(state = TransferState.TRANSFERRING) }
+            transferStartedRealMs = System.currentTimeMillis()
+            lastSpeedSampleTimeMs = SystemClock.elapsedRealtime()
+            lastSpeedSampleBytes = 0L
+            _activeTransfer.update { it.copy(state = TransferState.TRANSFERRING, startedAtMs = transferStartedRealMs) }
+            maybeUpdateForegroundNotification(force = true)
             pendingOutgoingIndex = 0
             sendNextFileInQueue()
         }
     }
 
+    @Synchronized
     private fun sendNextFileInQueue() {
         if (!isSendingManifestActive) return
         val snap = _activeTransfer.value
@@ -551,11 +604,13 @@ class TransferManager(
 
         while (pendingOutgoingIndex < outgoingQueue.size) {
             val file = outgoingQueue[pendingOutgoingIndex]
+            pendingOutgoingIndex++
+
             val itemState = snap.items.firstOrNull { it.fileId == file.id }?.status
-            if (itemState == TransferState.COMPLETED) {
-                pendingOutgoingIndex++
+            if (itemState == TransferState.COMPLETED || !dispatchedFileIds.add(file.id)) {
                 continue
             }
+
             val pfd = runCatching {
                 appContext.contentResolver.openFileDescriptor(file.uri, "r")
             }.getOrNull()
@@ -566,13 +621,12 @@ class TransferManager(
                     TransferState.PERMISSION_ERROR,
                     error = "Could not open ${file.displayName}. Permission may have expired."
                 )
-                pendingOutgoingIndex++
                 continue
             }
 
             _activeTransfer.update {
                 it.copy(
-                    currentFileIndex = pendingOutgoingIndex,
+                    currentFileIndex = (pendingOutgoingIndex - 1).coerceAtLeast(0),
                     currentFileName = file.displayName,
                     currentFileBytes = 0L,
                     currentFileTotalBytes = file.sizeBytes
@@ -594,26 +648,14 @@ class TransferManager(
                 },
                 onError = { err ->
                     markItemStatus(file.id, TransferState.FAILED, error = err)
-                    pendingOutgoingIndex++
                     sendNextFileInQueue()
+                    checkSenderSessionComplete(endpointId)
                 }
             )
             return
         }
 
-        // All files dispatched; check completion once all ACKs return.
-        if (snap.items.isNotEmpty() && snap.items.all {
-                it.status == TransferState.COMPLETED ||
-                    it.status == TransferState.FAILED ||
-                    it.status == TransferState.PERMISSION_ERROR
-            }
-        ) {
-            transport.sendBytes(
-                endpointId,
-                json.encodeToString(TransferControlMessage(type = "SESSION_DONE")).encodeToByteArray()
-            )
-            finalizeSessionCompleted()
-        }
+        checkSenderSessionComplete(endpointId)
     }
 
     private fun handleFileAckReceived(msg: TransferControlMessage) {
@@ -622,8 +664,15 @@ class TransferManager(
         } else {
             markItemStatus(msg.fileId, TransferState.FAILED, error = msg.error ?: "Receiver failed to save file.")
         }
+        val endpointId = _activeTransfer.value.peerEndpointId
+        if (endpointId != null) {
+            checkSenderSessionComplete(endpointId)
+        }
+    }
 
+    private fun checkSenderSessionComplete(endpointId: String) {
         val snap = _activeTransfer.value
+        if (snap.state == TransferState.COMPLETED || snap.state == TransferState.CANCELLED) return
         val allDone = snap.items.isNotEmpty() && snap.items.all {
             it.status == TransferState.COMPLETED ||
                 it.status == TransferState.FAILED ||
@@ -631,16 +680,22 @@ class TransferManager(
                 it.status == TransferState.STORAGE_ERROR
         }
         if (allDone) {
-            snap.peerEndpointId?.let { endpoint ->
-                transport.sendBytes(
-                    endpoint,
-                    json.encodeToString(TransferControlMessage(type = "SESSION_DONE")).encodeToByteArray()
-                )
+            val doneBytes = json.encodeToString(TransferControlMessage(type = "SESSION_DONE")).encodeToByteArray()
+            transport.sendBytes(endpointId, doneBytes) {
+                scheduleGracefulDisconnect(endpointId)
             }
-            finalizeSessionCompleted()
-        } else {
-            pendingOutgoingIndex++
-            sendNextFileInQueue()
+            finalizeSessionCompleted(disconnectPeer = false)
+            scheduleGracefulDisconnect(endpointId)
+        }
+    }
+
+    private fun scheduleGracefulDisconnect(endpointId: String) {
+        if (disconnectScheduled) return
+        disconnectScheduled = true
+        scope.launch {
+            // Allow SESSION_DONE and final progress updates to flush completely before disconnecting
+            delay(850L)
+            transport.disconnect(endpointId)
         }
     }
 
@@ -661,66 +716,109 @@ class TransferManager(
                 status = TransferState.QUEUED
             )
         }
+        transferStartedRealMs = System.currentTimeMillis()
+        lastSpeedSampleTimeMs = SystemClock.elapsedRealtime()
+        lastSpeedSampleBytes = 0L
         _activeTransfer.update {
             it.copy(
                 sessionId = msg.sessionId.ifBlank { it.sessionId },
                 state = TransferState.TRANSFERRING,
                 items = items,
-                totalBytes = totalBytes
+                totalBytes = totalBytes,
+                startedAtMs = transferStartedRealMs
             )
+        }
+        maybeUpdateForegroundNotification(force = true)
+
+        // If any payload already arrived before MANIFEST, try finalizing them now
+        val endpointId = _activeTransfer.value.peerEndpointId ?: return
+        completedIncomingPayloads.toList().forEach { pid ->
+            tryFinalizeIncomingPayload(endpointId, pid)
         }
     }
 
-    private fun handleFileBindReceived(msg: TransferControlMessage) {
+    private fun handleFileBindReceived(endpointId: String, msg: TransferControlMessage) {
         payloadToFileId[msg.payloadId] = msg.fileId
         fileIdToPayload[msg.fileId] = msg.payloadId
+        // Handle out-of-order arrival where SUCCESS fired before FILE_BIND
+        tryFinalizeIncomingPayload(endpointId, msg.payloadId)
     }
 
-    private fun finalizeIncomingPayload(endpointId: String, payloadId: Long, fileId: String) {
+    private fun tryFinalizeIncomingPayload(endpointId: String, payloadId: Long) {
+        if (!completedIncomingPayloads.contains(payloadId)) return
+        val fileId = payloadToFileId[payloadId] ?: return
         val entry = manifestMap[fileId] ?: return
-        val tempFile = receivedTempFiles.remove(payloadId) ?: return
+        val source = receivedSources[payloadId] ?: return
+        if (!finalizingIncomingPayloads.add(payloadId)) return
+
+        receivedSources.remove(payloadId)
         scope.launch {
-            val prefs = preferencesRepository.preferencesFlow.first()
-            val result = storageManager.finalizeReceivedFile(
-                tempSource = tempFile,
-                rawFileName = entry.name,
-                mimeType = entry.mime,
-                expectedBytes = entry.size,
-                expectedSha256 = entry.sha256,
-                customTreeUriString = prefs.receiveFolderUri
-            )
-            result.onSuccess { finalized ->
-                markItemStatus(
-                    fileId = fileId,
-                    status = TransferState.COMPLETED,
-                    verified = finalized.verified,
-                    savedUri = finalized.uriString,
-                    bytes = finalized.bytesWritten
+            try {
+                val prefs = preferencesRepository.preferencesFlow.first()
+                val result = storageManager.finalizeReceivedFile(
+                    source = source,
+                    rawFileName = entry.name,
+                    mimeType = entry.mime,
+                    expectedBytes = entry.size,
+                    expectedSha256 = entry.sha256,
+                    customTreeUriString = prefs.receiveFolderUri
                 )
-                val ack = TransferControlMessage(
-                    type = "FILE_ACK",
-                    fileId = fileId,
-                    ok = true,
-                    verified = finalized.verified
-                )
-                transport.sendBytes(endpointId, json.encodeToString(ack).encodeToByteArray())
-            }.onFailure { err ->
-                val state = if (err.message?.contains("storage", ignoreCase = true) == true) {
-                    TransferState.STORAGE_ERROR
-                } else TransferState.FAILED
-                markItemStatus(
-                    fileId = fileId,
-                    status = state,
-                    error = err.localizedMessage ?: "Failed to save received file."
-                )
-                val ack = TransferControlMessage(
-                    type = "FILE_ACK",
-                    fileId = fileId,
-                    ok = false,
-                    verified = false,
-                    error = err.localizedMessage
-                )
-                transport.sendBytes(endpointId, json.encodeToString(ack).encodeToByteArray())
+                result.onSuccess { finalized ->
+                    markItemStatus(
+                        fileId = fileId,
+                        status = TransferState.COMPLETED,
+                        verified = finalized.verified,
+                        savedUri = finalized.uriString,
+                        bytes = finalized.bytesWritten
+                    )
+                    val ack = TransferControlMessage(
+                        type = "FILE_ACK",
+                        fileId = fileId,
+                        ok = true,
+                        verified = finalized.verified
+                    )
+                    transport.sendBytes(endpointId, json.encodeToString(ack).encodeToByteArray())
+                }.onFailure { err ->
+                    val state = if (err.message?.contains("storage", ignoreCase = true) == true) {
+                        TransferState.STORAGE_ERROR
+                    } else TransferState.FAILED
+                    markItemStatus(
+                        fileId = fileId,
+                        status = state,
+                        error = err.localizedMessage ?: "Failed to save received file."
+                    )
+                    val ack = TransferControlMessage(
+                        type = "FILE_ACK",
+                        fileId = fileId,
+                        ok = false,
+                        verified = false,
+                        error = err.localizedMessage
+                    )
+                    transport.sendBytes(endpointId, json.encodeToString(ack).encodeToByteArray())
+                }
+            } finally {
+                finalizingIncomingPayloads.remove(payloadId)
+                checkReceiverSessionComplete()
+            }
+        }
+    }
+
+    private fun checkReceiverSessionComplete() {
+        val snap = _activeTransfer.value
+        if (snap.direction != TransferDirection.RECEIVED) return
+        if (snap.state == TransferState.COMPLETED || snap.state == TransferState.CANCELLED) return
+        if (manifestMap.isEmpty()) return
+        val allSettled = snap.items.size >= manifestMap.size && snap.items.all {
+            it.status == TransferState.COMPLETED ||
+                it.status == TransferState.FAILED ||
+                it.status == TransferState.STORAGE_ERROR ||
+                it.status == TransferState.PERMISSION_ERROR
+        }
+        if (allSettled && finalizingIncomingPayloads.isEmpty()) {
+            // Brief grace so the final FILE_ACK flushes smoothly before UI transitions
+            scope.launch {
+                delay(250L)
+                finalizeSessionCompleted(disconnectPeer = false)
             }
         }
     }
@@ -740,7 +838,7 @@ class TransferManager(
                         status = status,
                         verified = verified || item.verified,
                         savedUri = savedUri ?: item.savedUri,
-                        bytesTransferred = bytes ?: if (status == TransferState.COMPLETED) item.sizeBytes else item.bytesTransferred,
+                        bytesTransferred = bytes ?: if (status == TransferState.COMPLETED) maxOf(item.bytesTransferred, item.sizeBytes) else item.bytesTransferred,
                         errorMessage = error
                     )
                 } else item
@@ -749,13 +847,20 @@ class TransferManager(
         }
     }
 
-    private fun finalizeSessionCompleted() {
-        isSendingManifestActive = false
-        TransferForegroundService.stop(appContext)
+    @Synchronized
+    private fun finalizeSessionCompleted(disconnectPeer: Boolean) {
         val snap = _activeTransfer.value
-        val durationMs = (System.currentTimeMillis() - snap.startedAtMs).coerceAtLeast(1L)
-        val total = snap.totalBytesTransferred.coerceAtLeast(
-            snap.items.filter { it.status == TransferState.COMPLETED }.sumOf { it.sizeBytes }
+        if (snap.state == TransferState.COMPLETED || snap.state == TransferState.IDLE) return
+
+        isSendingManifestActive = false
+        releasePerformanceLocks()
+        TransferForegroundService.stop(appContext)
+
+        val startRef = transferStartedRealMs.takeIf { it > 0L } ?: snap.startedAtMs
+        val durationMs = (System.currentTimeMillis() - startRef).coerceAtLeast(1L)
+        val total = maxOf(
+            snap.totalBytesTransferred,
+            snap.items.filter { it.status == TransferState.COMPLETED }.sumOf { it.bytesTransferred.coerceAtLeast(it.sizeBytes) }
         )
         val avgSpeed = if (durationMs > 0L) (total * 1000L) / durationMs else 0L
         val finalState = if (snap.failedCount > 0 && snap.completedCount == 0) {
@@ -769,11 +874,14 @@ class TransferManager(
                 totalBytesTransferred = total,
                 durationMs = durationMs,
                 speedBytesPerSec = 0L,
-                averageSpeedBytesPerSec = avgSpeed
+                averageSpeedBytesPerSec = avgSpeed,
+                errorMessage = if (finalState == TransferState.COMPLETED) null else it.errorMessage
             )
         }
         persistSessionIfNeeded()
-        snap.peerEndpointId?.let { transport.disconnect(it) }
+        if (disconnectPeer) {
+            snap.peerEndpointId?.let { transport.disconnect(it) }
+        }
     }
 
     private fun persistSessionIfNeeded() {
@@ -821,23 +929,34 @@ class TransferManager(
         }
     }
 
-    private fun resetSpeedTracking() {
+    private fun resetSessionTracking() {
+        sessionRecorded = false
+        disconnectScheduled = false
+        transferStartedRealMs = 0L
         lastSpeedSampleTimeMs = SystemClock.elapsedRealtime()
         lastSpeedSampleBytes = 0L
         smoothedSpeedBytesPerSec = 0L
         lastNotificationTimeMs = 0L
+        payloadToFileId.clear()
+        fileIdToPayload.clear()
+        receivedSources.clear()
+        completedIncomingPayloads.clear()
+        finalizingIncomingPayloads.clear()
+        manifestMap.clear()
+        payloadProgressBytes.clear()
+        dispatchedFileIds.clear()
     }
 
     private fun updateSpeedSample(totalTransferred: Long): Long {
         val now = SystemClock.elapsedRealtime()
         val dt = now - lastSpeedSampleTimeMs
-        if (dt >= 400L) {
+        if (dt >= 300L) {
             val deltaBytes = (totalTransferred - lastSpeedSampleBytes).coerceAtLeast(0L)
             val instantSpeed = (deltaBytes * 1000L) / dt
             smoothedSpeedBytesPerSec = if (smoothedSpeedBytesPerSec == 0L) {
                 instantSpeed
             } else {
-                ((smoothedSpeedBytesPerSec * 7) + (instantSpeed * 3)) / 10
+                ((smoothedSpeedBytesPerSec * 6) + (instantSpeed * 4)) / 10
             }
             lastSpeedSampleTimeMs = now
             lastSpeedSampleBytes = totalTransferred
@@ -845,9 +964,9 @@ class TransferManager(
         return smoothedSpeedBytesPerSec
     }
 
-    private fun maybeUpdateForegroundNotification() {
+    private fun maybeUpdateForegroundNotification(force: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastNotificationTimeMs < 750L) return
+        if (!force && now - lastNotificationTimeMs < 750L) return
         lastNotificationTimeMs = now
         scope.launch {
             val prefs = preferencesRepository.preferencesFlow.first()
@@ -864,11 +983,60 @@ class TransferManager(
         }
     }
 
+    private fun acquirePerformanceLocks() {
+        runCatching {
+            if (wifiLock == null) {
+                val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wifiManager?.createWifiLock(mode, "BeamDrop:HighSpeedTransfer")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
+        runCatching {
+            if (wakeLock == null) {
+                val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = powerManager?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "BeamDrop:TransferWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(30 * 60 * 1000L) // Max 30 min safety timeout
+            }
+        }
+    }
+
+    private fun releasePerformanceLocks() {
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
+
     private fun cleanupTempFiles() {
-        receivedTempFiles.values.forEach { runCatching { it.delete() } }
-        receivedTempFiles.clear()
+        receivedSources.values.forEach { source ->
+            runCatching { source.pfd?.close() }
+            runCatching { source.file?.delete() }
+        }
+        receivedSources.clear()
+        completedIncomingPayloads.clear()
+        finalizingIncomingPayloads.clear()
         payloadToFileId.clear()
         fileIdToPayload.clear()
         payloadProgressBytes.clear()
+        dispatchedFileIds.clear()
     }
 }

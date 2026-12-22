@@ -8,7 +8,9 @@ import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionOptions
 import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionType
 import com.google.android.gms.nearby.connection.ConnectionsClient
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
@@ -18,12 +20,12 @@ import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Primary real transport powered by Google Nearby Connections API.
- * Uses Strategy.P2P_POINT_TO_POINT for maximum real Wi-Fi Direct/LAN bandwidth on 1-to-1 transfers.
+ * Configured with Strategy.P2P_POINT_TO_POINT + ConnectionType.DISRUPTIVE + lowPower(false)
+ * so Play Services aggressively upgrades from slow Bluetooth RFCOMM to high-speed Wi-Fi Direct/Hotspot.
  * Zero simulation, zero fake devices, zero auto-accept of incoming requests.
  */
 class NearbyTransportProvider(
@@ -48,26 +50,17 @@ class NearbyTransportProvider(
                     payload.asBytes()?.let { cb.onBytesReceived(endpointId, it) }
                 }
                 Payload.Type.FILE -> {
-                    val javaFile = payload.asFile()?.asJavaFile()
-                    if (javaFile != null) {
-                        cb.onFilePayloadReceived(endpointId, payload.id, javaFile)
-                    } else {
-                        // Fallback when only ParcelFileDescriptor is provided
-                        val pfd = payload.asFile()?.asParcelFileDescriptor()
-                        if (pfd != null) {
-                            val staging = File(appContext.cacheDir, "nearby_${payload.id}.tmp")
-                            runCatching {
-                                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
-                                    staging.outputStream().use { output ->
-                                        input.copyTo(output, 64 * 1024)
-                                    }
-                                }
-                                cb.onFilePayloadReceived(endpointId, payload.id, staging)
-                            }.onFailure {
-                                cb.onError("Failed to read incoming file payload.")
-                            }
-                        }
-                    }
+                    val payloadFile = payload.asFile() ?: return
+                    // Avoid blocking Nearby's callback thread or copying files on arrival;
+                    // StorageManager streams directly once the payload completes.
+                    @Suppress("DEPRECATION")
+                    val legacyFile = runCatching { payloadFile.asJavaFile() }.getOrNull()
+                    val source = ReceivedFileSource(
+                        uri = runCatching { payloadFile.asUri() }.getOrNull(),
+                        pfd = runCatching { payloadFile.asParcelFileDescriptor() }.getOrNull(),
+                        file = legacyFile
+                    )
+                    cb.onFilePayloadReceived(endpointId, payload.id, source)
                 }
                 else -> Unit
             }
@@ -180,6 +173,8 @@ class NearbyTransportProvider(
         )
         val options = AdvertisingOptions.Builder()
             .setStrategy(strategy)
+            .setLowPower(false)
+            .setConnectionType(ConnectionType.DISRUPTIVE)
             .build()
         client.startAdvertising(encoded, SERVICE_ID, connectionLifecycleCallback, options)
             .addOnSuccessListener { onStarted(Result.success(Unit)) }
@@ -187,7 +182,7 @@ class NearbyTransportProvider(
     }
 
     override fun stopAdvertising() {
-        client.stopAdvertising()
+        runCatching { client.stopAdvertising() }
     }
 
     override fun startDiscovery(
@@ -197,6 +192,7 @@ class NearbyTransportProvider(
         activeCallbacks = callbacks
         val options = DiscoveryOptions.Builder()
             .setStrategy(strategy)
+            .setLowPower(false)
             .build()
         client.startDiscovery(SERVICE_ID, discoveryCallback, options)
             .addOnSuccessListener { onStarted(Result.success(Unit)) }
@@ -204,7 +200,7 @@ class NearbyTransportProvider(
     }
 
     override fun stopDiscovery() {
-        client.stopDiscovery()
+        runCatching { client.stopDiscovery() }
     }
 
     override fun requestConnection(
@@ -226,7 +222,11 @@ class NearbyTransportProvider(
             totalBytes = totalBytes,
             pairingCode = pairingCode
         )
-        client.requestConnection(encoded, remoteEndpointId, connectionLifecycleCallback)
+        val connectionOptions = ConnectionOptions.Builder()
+            .setLowPower(false)
+            .setConnectionType(ConnectionType.DISRUPTIVE)
+            .build()
+        client.requestConnection(encoded, remoteEndpointId, connectionLifecycleCallback, connectionOptions)
             .addOnSuccessListener { onResult(Result.success(Unit)) }
             .addOnFailureListener { e ->
                 initiatedBySelfEndpoints.remove(remoteEndpointId)
@@ -243,12 +243,12 @@ class NearbyTransportProvider(
     }
 
     override fun rejectConnection(endpointId: String) {
-        client.rejectConnection(endpointId)
+        runCatching { client.rejectConnection(endpointId) }
     }
 
     override fun disconnect(endpointId: String) {
         initiatedBySelfEndpoints.remove(endpointId)
-        client.disconnectFromEndpoint(endpointId)
+        runCatching { client.disconnectFromEndpoint(endpointId) }
     }
 
     override fun stopAll() {
@@ -259,8 +259,10 @@ class NearbyTransportProvider(
         runCatching { client.stopAllEndpoints() }
     }
 
-    override fun sendBytes(endpointId: String, bytes: ByteArray) {
+    override fun sendBytes(endpointId: String, bytes: ByteArray, onSent: ((Boolean) -> Unit)?) {
         client.sendPayload(endpointId, Payload.fromBytes(bytes))
+            .addOnSuccessListener { onSent?.invoke(true) }
+            .addOnFailureListener { onSent?.invoke(false) }
     }
 
     override fun sendFile(
@@ -283,7 +285,7 @@ class NearbyTransportProvider(
     }
 
     override fun cancelPayload(payloadId: Long) {
-        client.cancelPayload(payloadId)
+        runCatching { client.cancelPayload(payloadId) }
     }
 
     private data class EndpointMeta(
